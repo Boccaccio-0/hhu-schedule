@@ -1,10 +1,10 @@
 /* 离线缓存：
- * - 课表数据：网络优先，失败时回退缓存（保证拿到最新的加密数据）
+ * - 课表数据：只返回真实网络响应，离线缓存由解锁流程单独读取
  * - 页面外壳：stale-while-revalidate（先秒开缓存，再后台更新，避免长期停留旧版本）
  * - 失败响应（404 等）不写入缓存
  */
-const CACHE = 'hhu-schedule-v4';
-const ASSETS = ['./', './index.html', './style.css', './app.js', './study-plan.js', './study-plan-view.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'hhu-schedule-v5';
+const ASSETS = ['./', './index.html', './style.css', './app.js', './schedule-sync.js', './study-plan.js', './study-plan-view.js', './manifest.webmanifest', './icon.svg'];
 
 const putIfOk = (request, response) => {
   if (response && response.ok) {
@@ -23,7 +23,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith('hhu-schedule-v') && key !== CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -35,11 +35,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== location.origin) return;
 
   if (url.pathname.endsWith('schedule.enc.json')) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => putIfOk(request, response))
-        .catch(() => caches.match(request)),
-    );
+    event.respondWith(fetch(request).then((response) => putIfOk(request, response)));
     return;
   }
 

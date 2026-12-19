@@ -23,6 +23,16 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v4
 
+      - name: 准备 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 验证打包页面的同步和解密
+        run: |
+          node --test tests/test_*.mjs
+          node tests/node_roundtrip.mjs
+
       - name: 准备 JDK 17
         uses: actions/setup-java@v4
         with:
@@ -68,6 +78,8 @@ jobs:
       - name: 整理产物
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk hhu-schedule.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          "$apksigner" verify --verbose hhu-schedule.apk
           jq '.elements[0] | {versionCode, versionName, apkUrl: "https://github.com/Boccaccio-0/hhu-schedule/releases/download/apk/hhu-schedule.apk"}' \
             android/app/build/outputs/apk/release/output-metadata.json > update.json
           jq -e '.versionCode > 0 and (.versionName | type == "string")' update.json
@@ -81,7 +93,8 @@ jobs:
           cat > release-notes.txt <<'EOF'
           下载 hhu-schedule.apk，点开后按 Android 提示安装。
 
-          1.3 新增：进入「时间安排」自动定位当前时段，并高亮显示；空档时定位下一段。
+          1.4 修复「立即同步」长时间无反馈的问题。主站连接失败时自动尝试备用地址。
+          设置页会显示同步进度、结果和最近成功检查的时间。同步失败时保留本机课表。
           设置页与解锁页提供「检查应用更新」，可直接在手机上检查、下载新版。
           从 1.2 起使用固定签名，后续覆盖安装会保留本机时间安排及口令。
 

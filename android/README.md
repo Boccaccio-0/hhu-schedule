@@ -8,4 +8,4 @@
 2. 在 `android/` 目录执行 `gradle assembleRelease`；
 3. 产物在 `app/build/outputs/apk/release/app-release.apk`。
 
-App 内的数据策略：优先联网从 GitHub Pages 拉最新加密课表，失败则使用打包进 App 的那一份。
+首次解锁可使用 APK 内的加密课表。手动和后台同步会访问 GitHub Pages，失败时改读同一仓库的原始文件，每个地址最多等 6 秒。联网失败时保留本机课表和最后一次成功检查的时间。

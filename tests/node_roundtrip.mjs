@@ -6,29 +6,11 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { webcrypto } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { decryptEnvelope } from '../web/schedule-sync.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { subtle } = webcrypto;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
-const b64ToBytes = (value) => Uint8Array.from(Buffer.from(value, 'base64'));
-
-async function decryptEnvelope(envelope, passphrase) {
-  const baseKey = await subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
-  const key = await subtle.deriveKey(
-    { name: 'PBKDF2', salt: b64ToBytes(envelope.salt), iterations: envelope.iter, hash: 'SHA-256' },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['decrypt'],
-  );
-  const plaintext = await subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(envelope.iv) }, key, b64ToBytes(envelope.ct));
-  return JSON.parse(decoder.decode(plaintext));
-}
 
 const envelope = JSON.parse(readFileSync(join(here, 'fixtures', 'sample.enc.json'), 'utf8'));
 const expected = JSON.parse(readFileSync(join(here, 'fixtures', 'sample.plain.json'), 'utf8'));

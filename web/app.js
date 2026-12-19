@@ -1,16 +1,14 @@
 /**
  * 河海课表 PWA
  *
- * 数据流：GitHub Actions 抓取教务系统 → 口令加密成 data/schedule.enc.json
+ * 数据流：本机抓取教务系统 → 口令加密成 data/schedule.enc.json
  * → 本页拉取 → 用 WebCrypto 解密 → 存 localStorage → 离线可用。
  */
 
 import { KEY_PLAN } from './study-plan.js';
 import { createPlanView } from './study-plan-view.js';
+import { downloadSchedule, unlockSchedule } from './schedule-sync.js';
 
-// 网页版从同目录读数据；打包成 Android App 时优先从 GitHub 拉最新，失败则用包内自带的那份
-const BUNDLED_DATA_URL = 'data/schedule.enc.json';
-const REMOTE_DATA_URL = 'https://boccaccio-0.github.io/hhu-schedule/data/schedule.enc.json';
 const IS_ANDROID_APP = location.hostname === 'appassets.androidplatform.net';
 const KEY_PASS = 'hhu.pass';
 const KEY_DATA = 'hhu.data';
@@ -26,17 +24,11 @@ const DAY_MS = 86400000;
 const state = { schedule: null, meta: null, week: 1, pass: '', view: 'timetable' };
 let planView;
 let sheetTrigger = null;
+let activeRefresh = null;
 
 const $ = (id) => document.getElementById(id);
 
 /* ------------------------------------------------------------------ 工具 */
-
-function b64ToBytes(value) {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
 
 function hashString(text) {
   let hash = 0;
@@ -55,66 +47,6 @@ function toast(message) {
   el.hidden = false;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { el.hidden = true; }, 2400);
-}
-
-/* ------------------------------------------------------------------ 解密 */
-
-async function decryptEnvelope(envelope, passphrase) {
-  const encoder = new TextEncoder();
-  const salt = b64ToBytes(envelope.salt);
-  const iv = b64ToBytes(envelope.iv);
-  const ciphertext = b64ToBytes(envelope.ct);
-  const baseKey = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: envelope.iter || 200000, hash: 'SHA-256' },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['decrypt'],
-  );
-  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
-  return JSON.parse(new TextDecoder().decode(plaintext));
-}
-
-/**
- * 数据源顺序：
- * - 网页版：只有同目录一份；
- * - App 版：解锁时先用包内数据（秒开），后台刷新时优先拉 GitHub 上的最新数据。
- */
-function dataSources(preferRemote = true) {
-  if (!IS_ANDROID_APP) return [BUNDLED_DATA_URL];
-  return preferRemote ? [REMOTE_DATA_URL, BUNDLED_DATA_URL] : [BUNDLED_DATA_URL, REMOTE_DATA_URL];
-}
-
-/** 记录"最后一次成功从网上取到数据"的时间，用于区分「没变化」和「没同步成功」。 */
-function markChecked(ok) {
-  if (ok) localStorage.setItem(KEY_CHECKED, new Date().toISOString());
-  localStorage.setItem(KEY_CHECKED_OK, ok ? '1' : '0');
-}
-
-async function fetchEnvelope(preferRemote = true) {
-  let lastError = null;
-  let triedNetwork = false;
-  for (const url of dataSources(preferRemote)) {
-    // 网页版那份同源文件就是线上数据；App 版只有 GitHub 那个地址算联网
-    const isNetworkSource = !IS_ANDROID_APP || url === REMOTE_DATA_URL;
-    if (isNetworkSource) triedNetwork = true;
-    try {
-      const response = await fetch(url, { cache: 'no-store' });
-      if (!response.ok) {
-        const error = new Error(response.status === 404 ? '服务器上还没有课表数据' : `拉取数据失败：HTTP ${response.status}`);
-        error.code = response.status;
-        throw error;
-      }
-      const envelope = await response.json();
-      if (isNetworkSource) markChecked(true);
-      return envelope;
-    } catch (error) {
-      lastError = error;  // 联网失败时自动退回下一数据源（App 内即包内自带数据）
-    }
-  }
-  if (triedNetwork) markChecked(false);  // 联网没成功，记录状态但保留上次成功时间
-  throw lastError || new Error('无法获取课表数据');
 }
 
 /* ------------------------------------------------------------------ 周次 */
@@ -378,11 +310,10 @@ function renderFooter() {
   const checkOk = localStorage.getItem(KEY_CHECKED_OK);
   const parts = [term];
   if (meta && meta.updated) parts.push(`课表更新于 ${formatTime(meta.updated)}`);
-  if (checked) {
-    parts.push(`${formatTime(checked)} 已同步${checkOk === '1' ? '' : '（联网失败，用本机数据）'}`);
-  } else if (IS_ANDROID_APP) {
-    parts.push('当前用包内数据');
-  }
+  if (checked) parts.push(`上次成功同步 ${formatTime(checked, true)}`);
+  if (!state.pass) parts.push('重新输入口令后可同步');
+  else if (checkOk === '0') parts.push('同步失败，使用本机课表');
+  else if (!checked && IS_ANDROID_APP) parts.push('当前用包内数据');
   if (IS_ANDROID_APP) parts.push('App 版');
   $('footer-note').textContent = parts.filter(Boolean).join(' · ');
 }
@@ -394,11 +325,12 @@ function el(tag, className, text) {
   return node;
 }
 
-function formatTime(iso) {
+function formatTime(iso, seconds = false) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    + (seconds ? `:${pad(date.getSeconds())}` : '');
 }
 
 function weeksText(course) {
@@ -551,67 +483,110 @@ function openWeekPicker() {
   openSheet('sheet-weeks');
 }
 
-function openSettings() {
+function renderSettings() {
   const schedule = state.schedule;
   $('set-term').textContent = schedule.termName || schedule.term || '-';
   $('set-updated').textContent = state.meta && state.meta.updated ? formatTime(state.meta.updated) : '-';
   const checked = localStorage.getItem(KEY_CHECKED);
-  const checkOk = localStorage.getItem(KEY_CHECKED_OK);
-  $('set-checked').textContent = checked
-    ? `${formatTime(checked)}${checkOk === '1' ? '' : '（上次联网失败，当前用本机缓存）'}`
-    : '本次打开尚未联网成功';
+  $('set-checked').textContent = checked ? formatTime(checked, true) : '尚未成功联网同步';
   const start = scheduleStart();
   const auto = schedule.startDate || '未知';
   $('set-start').textContent = start
     ? `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}${localStorage.getItem(KEY_START) ? '（手动校正）' : ''}`
     : '未知';
   $('set-build').textContent = `校历第 1 周：${auto} · 共 ${totalWeeks()} 周`;
+}
+
+function openSettings() {
+  renderSettings();
   openSheet('sheet-settings');
 }
 
 /* ------------------------------------------------------------------ 同步 */
 
-function persist(schedule, meta) {
-  localStorage.setItem(KEY_DATA, JSON.stringify(schedule));
-  localStorage.setItem(KEY_META, JSON.stringify(meta));
+function showSyncStatus(message, { failed = false, notify = false } = {}) {
+  const status = $('sync-status');
+  if (notify && (!status || $('sheet-settings').hidden)) toast(message);
+  if (!status) return; // PWA 升级期间可能仍在使用旧版页面。
+  status.textContent = message;
+  status.classList.toggle('failed', failed);
 }
 
-/** 用已取到的密文数据解锁并落盘。 */
-async function applyEnvelope(envelope, passphrase, { initial = false } = {}) {
-  const schedule = await decryptEnvelope(envelope, passphrase);
+function setRefreshing(busy) {
+  $('btn-refresh').disabled = busy;
+  $('btn-refresh').textContent = busy ? '同步中…' : '立即同步';
+}
+
+/** 成功解密并保存后才更新时间。包内数据和离线缓存都不算联网。 */
+function applySchedule({ schedule, meta, source }, passphrase, initial) {
+  const changed = state.meta?.payloadHash !== meta.payloadHash;
+  const online = source === 'primary' || source === 'backup';
+  if (initial || changed) localStorage.setItem(KEY_DATA, JSON.stringify(schedule));
+  localStorage.setItem(KEY_META, JSON.stringify(meta));
+  if (initial) localStorage.setItem(KEY_PASS, passphrase);
+  if (online) {
+    localStorage.setItem(KEY_CHECKED_OK, '1');
+    localStorage.setItem(KEY_CHECKED, new Date().toISOString());
+  } else if (source === 'offline') {
+    localStorage.setItem(KEY_CHECKED_OK, '0');
+  }
   state.pass = passphrase;
   state.schedule = schedule;
-  state.meta = { updated: envelope.updated, payloadHash: envelope.payloadHash };
-  localStorage.setItem(KEY_PASS, passphrase);
-  persist(schedule, state.meta);
+  state.meta = meta;
   if (initial) state.week = currentWeek();
-  render();
+  if (initial || changed) render();
+  else renderFooter();
+  if (!$('sheet-settings').hidden) renderSettings();
+  return changed;
 }
 
-/** 首次解锁：App 版先用包内数据，保证秒开。 */
-async function unlock(passphrase, options = {}) {
-  return applyEnvelope(await fetchEnvelope(false), passphrase, options);
+function requestPassphrase() {
+  activeRefresh = null;
+  setRefreshing(false);
+  showSyncStatus('');
+  closeSheets();
+  localStorage.removeItem(KEY_PASS);
+  state.pass = '';
+  showGate('请输入当前生效的同步口令。');
 }
 
 async function refresh({ silent = false } = {}) {
-  if (!state.pass) return;
-  if (!navigator.onLine) {
-    if (!silent) toast('当前没有网络，显示的是本机缓存');
+  if (activeRefresh) return;
+  if (!state.pass) {
+    if (!silent) requestPassphrase();
     return;
   }
+  const attempt = {};
+  activeRefresh = attempt;
+  setRefreshing(true);
+  showSyncStatus('正在获取最新课表…');
   try {
-    const envelope = await fetchEnvelope(true);  // 刷新时优先取远端最新
-    if (state.schedule && state.meta && envelope.payloadHash === state.meta.payloadHash) {
-      state.meta = { ...state.meta, updated: envelope.updated };
-      localStorage.setItem(KEY_META, JSON.stringify(state.meta));
-      render();
-    } else {
-      await applyEnvelope(envelope, state.pass);  // 用刚取到的那份，别再退回包内旧数据
-    }
-    if (!silent) toast('课表已是最新');
+    const data = await downloadSchedule(state.pass, {
+      android: IS_ANDROID_APP,
+      previousUpdated: state.meta?.updated,
+      onBackup() {
+        if (activeRefresh === attempt) showSyncStatus('主站暂时不可用，正在尝试备用地址…');
+      },
+    });
+    // 请求期间若切换了口令，旧结果不能覆盖新会话。
+    if (activeRefresh !== attempt) return;
+    const changed = applySchedule(data, state.pass, false);
+    const via = data.source === 'backup' ? '已通过备用地址同步' : '同步成功';
+    const message = `${via}，${changed ? '课表已更新' : '课表没有变化'}。`;
+    showSyncStatus(message, { notify: !silent });
   } catch (error) {
-    if (silent) return;
-    toast(state.schedule ? `同步失败，继续使用本机缓存（${error.message}）` : `同步失败：${error.message}`);
+    if (activeRefresh !== attempt) return;
+    const reason = error.name === 'OperationError' ? '课表解密失败，请重新输入口令'
+      : error.name === 'QuotaExceededError' ? '本机存储空间不足' : error.message;
+    const message = `同步失败，${reason}。已保留本机课表。`;
+    showSyncStatus(message, { failed: true, notify: !silent });
+    try { localStorage.setItem(KEY_CHECKED_OK, '0'); } catch { /* 存储空间不足时仍可重试 */ }
+    renderFooter();
+  } finally {
+    if (activeRefresh === attempt) {
+      activeRefresh = null;
+      setRefreshing(false);
+    }
   }
 }
 
@@ -662,14 +637,14 @@ function bind() {
     button.textContent = '解锁中…';
     $('gate-hint').textContent = '';
     try {
-      await unlock(passphrase, { initial: true });
+      const data = await unlockSchedule(passphrase, { android: IS_ANDROID_APP, previousUpdated: state.meta?.updated });
+      applySchedule(data, passphrase, true);
       input.value = '';
-      if (IS_ANDROID_APP) refresh({ silent: true });  // App 版：解锁后后台拉一次最新数据
+      if (data.source === 'bundle') refresh({ silent: true });
+      if (data.source === 'offline') showSyncStatus('联网失败，已用离线课表解锁。可点“立即同步”重试。', { failed: true });
     } catch (error) {
-      const hint = error.code === 404
-        ? '服务器上还没有课表数据：请先在 GitHub 仓库运行一次「同步课表数据」workflow。'
-        : (error.name === 'OperationError' ? '口令不对，或数据文件已损坏。' : `解锁失败：${error.message}`);
-      $('gate-hint').textContent = hint;
+      $('gate-hint').textContent = error.name === 'OperationError'
+        ? '口令不对，或数据文件已损坏。' : `解锁失败：${error.message}`;
     } finally {
       button.disabled = false;
       button.textContent = '解锁';
@@ -690,15 +665,11 @@ function bind() {
   for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', closeSheets);
 
   $('btn-refresh').addEventListener('click', () => refresh());
-  $('btn-change-pass').addEventListener('click', () => {
-    closeSheets();
-    localStorage.removeItem(KEY_PASS);
-    state.pass = '';
-    showGate('请输入当前生效的同步口令。');
-  });
+  $('btn-change-pass').addEventListener('click', requestPassphrase);
   $('btn-clear').addEventListener('click', () => {
     if (!confirm('清除本机缓存的课表、口令和时间安排修改？下次打开需要重新解锁，时间安排将恢复原始内容。')) return;
-    for (const key of [KEY_PASS, KEY_DATA, KEY_META, KEY_START, KEY_PLAN]) localStorage.removeItem(key);
+    activeRefresh = null;
+    for (const key of [KEY_PASS, KEY_DATA, KEY_META, KEY_START, KEY_PLAN, KEY_CHECKED, KEY_CHECKED_OK]) localStorage.removeItem(key);
     location.reload();
   });
 
@@ -740,6 +711,7 @@ async function init() {
       state.week = currentWeek();
       render();
       if (state.pass) refresh({ silent: true });
+      else showSyncStatus('同步口令未保存，点“立即同步”重新输入。', { failed: true });
       return;
     } catch {
       localStorage.removeItem(KEY_DATA);

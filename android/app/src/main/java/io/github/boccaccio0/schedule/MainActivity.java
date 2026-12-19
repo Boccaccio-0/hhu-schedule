@@ -21,7 +21,7 @@ import androidx.webkit.WebViewAssetLoader;
  *
  * 用 WebViewAssetLoader 以 https://appassets.androidplatform.net/assets/... 提供本地资源，
  * 这样页面处于正常 https 源下，localStorage、fetch 都能照常工作；
- * 联网时页面会先去 GitHub 拉最新课表，失败就退回包内自带的数据。
+ * 首次可用包内课表解锁，联网同步失败时保留本机已有课表。
  */
 public class MainActivity extends Activity {
 

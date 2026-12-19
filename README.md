@@ -21,6 +21,14 @@
 
 日常课表变化不需要安装新版本：App 打开时会自动同步；无法联网时仍可查看已有课表和时间安排。
 
+### 立即同步
+
+在「设置」点「立即同步」可获取已发布的最新课表。手机不会直接登录学校教务系统。需要立刻从教务系统重新抓取时，先在电脑上运行 `scripts/local_update.bat`，有变化时等站点部署完成，再在手机上同步。
+
+- 从安卓版 1.4 起，按钮会显示「同步中…」。主站连接失败后自动尝试同一仓库的备用地址，每个地址最多等待 6 秒。
+- 「最后检查」显示最近成功联网并解密课表的时间。同步成功后会立即刷新，即使「课表更新于」没有变化。
+- 同步失败会显示原因，保留本机课表和上次成功时间。可换网络后重试。若提示缺少口令，点「立即同步」即可重新输入。无需清除本机数据或卸载应用。
+
 ## 它长什么样
 
 - 首屏是周一~周日 × 五个大节的课表网格，顶栏显示「第 X 周」和日期区间，左右箭头切周
@@ -139,7 +147,7 @@ pip install -r scripts/requirements.txt
 python tests/test_parse.py        # 解析回归测试（用脱敏样本）
 python tests/test_crypto.py       # 加解密与示例数据
 node tests/node_roundtrip.mjs     # 浏览器解密链路（WebCrypto）
-node --test tests/test_study_plan.mjs # 时间安排验证、汇总与本地存储（Node.js 22.7+）
+node --test tests/test_*.mjs     # 课表同步、时间安排与本地存储（Node.js 22.7+）
 python tests/make_sample.py       # 重新生成演示数据（口令 demo-pass）
 
 # 本地预览网页
@@ -163,7 +171,8 @@ scripts/hhu/auth.py            统一身份认证登录（curl_cffi + AES 密码
 scripts/hhu/parse.py           课表页与教学周历页解析
 scripts/hhu/crypto.py          PBKDF2 + AES-256-GCM 口令加密
 web/index.html                 页面骨架
-web/app.js                     前端逻辑（解密、周次计算、渲染）
+web/app.js                     前端逻辑（同步状态、周次计算、渲染）
+web/schedule-sync.js           课表解密、超时、备用地址与离线解锁
 web/style.css                  样式（含深色模式）
 web/sw.js                      Service Worker（离线缓存）
 web/manifest.webmanifest       PWA 清单

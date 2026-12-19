@@ -462,6 +462,12 @@ ul.slots li { font-size: 12px; color: #334155; line-height: 1.75; }
 }
 
 .btn.ghost { background: #f1f5f9; color: #334155; }
+#sheet-settings .kv { margin-bottom: 14px; }
+#sheet-settings .note { margin: 8px 0 12px; }
+#btn-refresh:disabled { opacity: .7; cursor: progress; }
+.sync-status { margin: 8px 0; font-size: 13px; line-height: 1.5; color: var(--text); }
+.sync-status:empty { margin: 0; }
+.sync-status.failed { color: #b91c1c; }
 .app-update-link { display: inline-block; text-decoration: none; }
 .gate-card a { color: var(--accent); }
 .btn.danger { background: #fee2e2; color: #b91c1c; }
@@ -574,6 +580,7 @@ ul.slots li { font-size: 12px; color: #334155; line-height: 1.75; }
   .icon-btn, .btn.ghost { background: #1e293b; color: #e2e8f0; }
   .gate-card input, .week-picker button { background: #0f172a; color: #e2e8f0; }
   .gate-card a { color: #93c5fd; }
+  .sync-status.failed { color: #fca5a5; }
   .course-detail dd, .kv dd, ul.slots li { color: var(--text); }
   .c7 { background: #334155; color: #e2e8f0; }
   .plan-view .warn, .plan-editor .warn { background: #3b2025; color: #fecaca; }

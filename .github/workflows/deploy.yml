@@ -42,9 +42,9 @@ jobs:
         with:
           node-version: '22'
 
-      - name: 时间安排与浏览器解密测试
+      - name: 课表同步、时间安排与浏览器解密测试
         run: |
-          node --test tests/test_study_plan.mjs
+          node --test tests/test_*.mjs
           node tests/node_roundtrip.mjs
 
       - name: 配置 GitHub Pages
