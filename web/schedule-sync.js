@@ -22,6 +22,11 @@ export async function decryptEnvelope(envelope, passphrase) {
     ['decrypt'],
   );
   const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+  if (envelope.payloadHash) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', plaintext));
+    const actual = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (actual !== envelope.payloadHash) throw new Error('课表文件校验失败');
+  }
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
 

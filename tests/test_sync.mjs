@@ -95,3 +95,10 @@ test('PWA 离线缓存只能解锁，不能作为联网结果', async (t) => {
   assert.equal((await unlockSchedule(pass)).source, 'offline');
   assert.equal(match.mock.calls[0].arguments[0], local);
 });
+
+
+test('密文未变但元数据哈希被篡改时拒绝更新', async (t) => {
+  const tampered = { ...envelope, payloadHash: '0'.repeat(64) };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(tampered));
+  await assert.rejects(downloadSchedule(pass), /校验失败/);
+});
