@@ -5,11 +5,12 @@ import { runInNewContext } from 'node:vm';
 
 const script = readFileSync(new URL('../web/sw.js', import.meta.url), 'utf8');
 
-function worker({ precacheFails = false, fetch = async () => new Response('online') } = {}) {
+function worker({ precacheFails = false, cacheOpenGate, fetch = async () => new Response('online') } = {}) {
   const handlers = {};
   const stores = new Map([['hhu-schedule-v5', new Map([['old', new Response('old')]])]]);
   const caches = {
     async open(name) {
+      if (cacheOpenGate) await cacheOpenGate;
       if (!stores.has(name)) stores.set(name, new Map());
       const entries = stores.get(name);
       return {
@@ -96,4 +97,18 @@ test('联网响应写入缓存受事件生命周期保护，课表离线不伪�
   const failed = offline.event(request);
   offline.handlers.fetch(failed);
   await assert.rejects(failed.response, /offline/);
+});
+
+
+test('课表响应被调用方立即读取时仍可写入延迟打开的缓存', async () => {
+  let releaseCache;
+  const cacheOpenGate = new Promise((resolve) => { releaseCache = resolve; });
+  const sw = worker({ cacheOpenGate });
+  const request = new Request('https://example.org/data/schedule.enc.json');
+  const event = sw.event(request);
+  sw.handlers.fetch(event);
+  assert.equal(await (await event.response).text(), 'online');
+  releaseCache();
+  await Promise.all(event.waits);
+  assert.equal(await (await sw.caches.match(request)).text(), 'online');
 });

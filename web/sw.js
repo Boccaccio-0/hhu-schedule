@@ -8,7 +8,8 @@ const ASSETS = ['./', './index.html', './style.css', './app.js', './schedule-syn
 
 const putIfOk = (event, request, response) => {
   if (response?.ok) {
-    event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, response.clone())).catch(() => {}));
+    const copy = response.clone();
+    event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {}));
   }
   return response;
 };
